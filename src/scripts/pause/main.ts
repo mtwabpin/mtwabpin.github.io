@@ -9,7 +9,7 @@
 import { breathe, sceneBreath, type Breathing } from './breathe';
 import { followBlock, followDelay } from './leechblock';
 import { toggleRain } from './rain';
-import { PALETTES, SCENES, paint, periodOf, type Palette, type Period, type SceneName } from './scenes';
+import { PALETTES, SCENES, paint, periodOf, type Period, type SceneName } from './scenes';
 
 type Look = 'light' | 'dark';
 type Mode = 'pause' | 'delayed' | 'forward';
@@ -55,7 +55,7 @@ const memory = {
   },
 };
 
-function pick<T>(items: T[], key: (item: T) => string, memoryKey: string, keep: number): T {
+function pick<T>(items: readonly T[], key: (item: T) => string, memoryKey: string, keep: number): T {
   const recent = memory.get(memoryKey);
   const fresh = items.filter((item) => !recent.includes(key(item)));
   const pool = fresh.length ? fresh : items;
@@ -167,9 +167,8 @@ function leaveCarry(carry: Carry): boolean {
   }
 }
 
-/** Dark is always the night garden. Light follows the clock, and stays at dusk late at night. */
-const paletteFor = (look: Look, period: Period): Palette =>
-  look === 'dark' ? PALETTES.night : PALETTES[period === 'night' ? 'evening' : period];
+/** The time of day the page is coloured for. Dark is always night; light follows the clock, and stays at dusk late at night. */
+const shownAt = (look: Look, period: Period): Period => (look === 'dark' ? 'night' : period === 'night' ? 'evening' : period);
 
 function showMoment(moment: Moment) {
   const figure = $('.pause__moment');
@@ -218,7 +217,7 @@ function start() {
   const preview = params.get('look');
   let look: Look =
     preview === 'light' || preview === 'dark' ? preview : (savedLook() ?? (prefersDark || period === 'night' ? 'dark' : 'light'));
-  let palette = paletteFor(look, period);
+  let palette = PALETTES[shownAt(look, period)];
 
   const forTime = moments.filter((m) => !m.time || m.time === period);
   // Back from switching the look: show the same moment again, without counting it as a new visit.
@@ -352,7 +351,7 @@ function start() {
   let stopScene = () => {};
   const draw = () => {
     stopScene();
-    if (!photographed) stopScene = paint(canvas, birdCanvas, scene, palette, seed, still, air.at);
+    if (!photographed) stopScene = paint(canvas, birdCanvas, scene, shownAt(look, period), seed, still, air.at);
   };
 
   if (photographed) {
@@ -365,7 +364,7 @@ function start() {
 
   const toggle = $<HTMLButtonElement>('.pause__look');
   const applyLook = () => {
-    palette = paletteFor(look, period);
+    palette = PALETTES[shownAt(look, period)];
     const root = document.documentElement.style;
     root.setProperty('--ground', palette.ground);
     root.setProperty('--ink', palette.ink);

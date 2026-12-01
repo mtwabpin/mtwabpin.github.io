@@ -4,12 +4,37 @@
 // They're coloured like Japanese woodblock landscapes (shin-hanga): flat shapes with no outlines,
 // each shaded with one soft gradation, the colours changing with distance and the time of day.
 import { makeGarden } from '../../lib/garden';
+import { aurora } from './aurora';
+import { bamboo } from './bamboo';
 import { flyBirds } from './birds';
+import { blossom, maple } from './blossom';
+import { clouds } from './clouds';
+import { coast } from './coast';
+import { bake, birdColour, channels, copy, drawSun, fade, mistStrip, mix, noise1d, sky, stars, sunAt, within, type BreathAt, type Scene, type Stage } from './draw';
 import { drawDunes } from './dunes';
+import { fireflies } from './fireflies';
+import { lanterns } from './lanterns';
+import { snowfall } from './snowfall';
+import { terraces } from './terraces';
 
 export type Period = 'morning' | 'day' | 'evening' | 'night';
-export type SceneName = 'mountains' | 'pond' | 'dunes' | 'garden';
-export const SCENES: SceneName[] = ['mountains', 'pond', 'dunes', 'garden'];
+export const SCENES = [
+  'mountains',
+  'pond',
+  'dunes',
+  'snowfall',
+  'garden',
+  'aurora',
+  'clouds',
+  'bamboo',
+  'fireflies',
+  'blossom',
+  'maple',
+  'terraces',
+  'coast',
+  'lanterns',
+] as const;
+export type SceneName = (typeof SCENES)[number];
 
 export interface Palette {
   dark: boolean;
@@ -176,242 +201,6 @@ export function periodOf(date: Date): Period {
   if (h >= 10 && h < 17) return 'day';
   if (h >= 17 && h < 22) return 'evening';
   return 'night';
-}
-
-type Rand = () => number;
-
-/** Smooth 1D value noise with a few octaves: gentle ridgelines and treelines. */
-function noise1d(rand: Rand, octaves: number) {
-  const tables = Array.from({ length: octaves }, () => Array.from({ length: 256 }, rand));
-  return (x: number) => {
-    let sum = 0;
-    let amp = 1;
-    let norm = 0;
-    for (let o = 0; o < octaves; o++) {
-      const f = x * 2 ** o;
-      const i = Math.floor(f);
-      const t = f - i;
-      const s = (1 - Math.cos(t * Math.PI)) / 2;
-      const table = tables[o];
-      sum += amp * (table[i & 255] * (1 - s) + table[(i + 1) & 255] * s);
-      norm += amp;
-      amp *= 0.5;
-    }
-    return sum / norm;
-  };
-}
-
-const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-
-/** `a`, taken `t` of the way towards `b`. */
-const mix = (a: string, b: string, t: number) => {
-  const pb = channels(b);
-  return `#${channels(a)
-    .map((v, i) => Math.round(v + (pb[i] - v) * t).toString(16).padStart(2, '0'))
-    .join('')}`;
-};
-
-/** A colour at some opacity. At zero it's still the same colour, so fading to it never greys. */
-const fade = (hex: string, alpha: number) => `rgba(${channels(hex).join(', ')}, ${alpha})`;
-
-/** How full the scene's breath is at a moment (in performance.now() time): 0 = empty, 1 = full. */
-export type BreathAt = (now: number) => number;
-
-interface Scene {
-  /** Draws one frame. */
-  frame: (now: number) => void;
-  /** Milliseconds between frames: drifting ridges need few, falling rain more. */
-  interval: number;
-  /** The band of sky birds keep to, in scenes that have one, and where the sun or moon is. */
-  sky?: { top: number; bottom: number; glow: { y: number; reach: number } };
-}
-
-interface Stage {
-  ctx: CanvasRenderingContext2D;
-  w: number;
-  h: number;
-  dpr: number;
-  p: Palette;
-  rand: Rand;
-  breath: BreathAt;
-  still: boolean;
-}
-
-/** Paints what never moves once, at full resolution, to be copied into every frame. */
-function bake(s: Stage, draw: (ctx: CanvasRenderingContext2D) => void) {
-  const layer = document.createElement('canvas');
-  layer.width = s.ctx.canvas.width;
-  layer.height = s.ctx.canvas.height;
-  const ctx = layer.getContext('2d')!;
-  ctx.setTransform(s.dpr, 0, 0, s.dpr, 0, 0);
-  draw(ctx);
-  return layer;
-}
-
-interface Area {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-/** Copies a baked layer into the frame: all of it, or only the area given, in whole device pixels. */
-function copy(s: Stage, layer: HTMLCanvasElement, area?: Area) {
-  s.ctx.setTransform(1, 0, 0, 1, 0, 0);
-  if (!area) s.ctx.drawImage(layer, 0, 0);
-  else {
-    const x = Math.max(0, Math.floor(area.x * s.dpr));
-    const y = Math.max(0, Math.floor(area.y * s.dpr));
-    const w = Math.min(layer.width, Math.ceil((area.x + area.w) * s.dpr)) - x;
-    const h = Math.min(layer.height, Math.ceil((area.y + area.h) * s.dpr)) - y;
-    if (w > 0 && h > 0) s.ctx.drawImage(layer, x, y, w, h, x, y, w, h);
-  }
-  s.ctx.setTransform(s.dpr, 0, 0, s.dpr, 0, 0);
-}
-
-/**
- * Wraps a frame so that, after the first, it only repaints the band where anything moves; above
- * and below it the canvas keeps what the first frame drew.
- */
-function within(s: Stage, top: number, bottom: number, draw: (now: number, first: boolean) => void) {
-  let first = true;
-  return (now: number) => {
-    s.ctx.save();
-    if (!first) {
-      s.ctx.beginPath();
-      s.ctx.rect(0, Math.floor(top), s.w, Math.ceil(bottom - top));
-      s.ctx.clip();
-    }
-    draw(now, first);
-    first = false;
-    s.ctx.restore();
-  };
-}
-
-/** The sky, graded down to the horizon; below the horizon, wherever it shows, the horizon's colour. */
-function sky(ctx: CanvasRenderingContext2D, w: number, p: Palette, horizon: number, bottom = horizon) {
-  const g = ctx.createLinearGradient(0, 0, 0, horizon);
-  g.addColorStop(0, p.sky[0]);
-  g.addColorStop(0.55, p.sky[1]);
-  g.addColorStop(1, p.sky[2]);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, bottom);
-}
-
-interface Sun {
-  x: number;
-  y: number;
-  r: number;
-}
-
-/** A low sun looks larger. It sits right of centre, away from the words. */
-function sunAt(w: number, h: number, p: Palette, rand: Rand) {
-  return { x: w * (0.58 + rand() * 0.28), r: Math.min(w, h) * (p.low ? 0.042 : 0.032) };
-}
-
-function drawSun(ctx: CanvasRenderingContext2D, { x, y, r }: Sun, p: Palette, w: number) {
-  // Its light, spread wide across the sky around it, warmest low in the sky at either end of the day.
-  const wide = Math.max(w * 0.2, r * 10);
-  const strength = p.dark ? 0.16 : p.low ? 0.62 : 0.4;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(2.6, 1);
-  const wash = ctx.createRadialGradient(0, 0, 0, 0, 0, wide);
-  wash.addColorStop(0, fade(p.glow, strength));
-  wash.addColorStop(0.4, fade(p.glow, strength * 0.35));
-  wash.addColorStop(1, fade(p.glow, 0));
-  ctx.fillStyle = wash;
-  ctx.fillRect(-wide, -wide, wide * 2, wide * 2);
-  ctx.restore();
-  // A brighter halo close in, then the disc.
-  const reach = r * 4.5;
-  const halo = ctx.createRadialGradient(x, y, r, x, y, reach);
-  const bright = p.dark ? 0.34 : 0.75;
-  halo.addColorStop(0, fade(p.glow, bright));
-  halo.addColorStop(0.3, fade(p.glow, bright * 0.4));
-  halo.addColorStop(1, fade(p.glow, 0));
-  ctx.fillStyle = halo;
-  ctx.beginPath();
-  ctx.arc(x, y, reach, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = p.sun;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
-  if (p.dark) {
-    // The moon's darker seas, roughly where they are on the real one, faint enough to notice only
-    // on a second look.
-    ctx.save();
-    ctx.clip();
-    for (const [dx, dy, size] of MARIA) {
-      const sea = ctx.createRadialGradient(x + dx * r, y + dy * r, 0, x + dx * r, y + dy * r, size * r);
-      sea.addColorStop(0, fade('#7d8698', 0.2));
-      sea.addColorStop(1, fade('#7d8698', 0));
-      ctx.fillStyle = sea;
-      ctx.fillRect(x - r, y - r, r * 2, r * 2);
-    }
-    ctx.restore();
-  }
-}
-
-/** Where the moon's seas lie, and how large they are, in radii from its centre. */
-const MARIA = [
-  [-0.28, -0.3, 0.42],
-  [0.2, -0.28, 0.3],
-  [0.32, 0, 0.32],
-  [-0.5, 0.1, 0.45],
-  [-0.1, 0.45, 0.3],
-  [0.5, 0.25, 0.22],
-];
-
-function stars(ctx: CanvasRenderingContext2D, w: number, h: number, rand: Rand, maxY: number) {
-  const count = Math.round((w * h) / 14000);
-  for (let i = 0; i < count; i++) {
-    ctx.fillStyle = `rgba(214, 224, 245, ${0.15 + rand() * 0.5})`;
-    ctx.beginPath();
-    ctx.arc(rand() * w, rand() * maxY, rand() * 0.9 + 0.3, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-/**
- * Birds are silhouettes, darker than anything behind them, so they stand out most against the sun
- * or moon: the colour of the nearest hills, deepened, and a little more for nearer birds.
- */
-const birdColour = (p: Palette) => {
-  const nearest = p.ridges[p.ridges.length - 1];
-  return (depth: number) => mix(nearest, '#000000', (p.dark ? 0.3 : 0.12) + depth * 0.3);
-};
-
-/**
- * A band of valley mist, thicker in places and thinner in others, baked into a strip as wide as the
- * screen whose two ends match, so laid end to end it can drift sideways for ever.
- */
-function mistStrip(s: Stage, height: number, colour: string, thickness: number, rand: Rand) {
-  const strip = document.createElement('canvas');
-  strip.width = Math.ceil(s.w * s.dpr);
-  strip.height = Math.ceil(height * s.dpr);
-  const c = strip.getContext('2d')!;
-  c.setTransform(s.dpr, 0, 0, s.dpr, 0, 0);
-  // Rising from the valley floor.
-  const rising = c.createLinearGradient(0, 0, 0, height);
-  rising.addColorStop(0, fade(colour, 0));
-  rising.addColorStop(1, fade(colour, thickness));
-  c.fillStyle = rising;
-  c.fillRect(0, 0, s.w, height);
-  // Then thin it in patches: a few slow waves, each a whole number of cycles across the strip.
-  const waves = [1, 2, 3, 5].map((k) => ({ k, phase: rand() * Math.PI * 2, weight: 1 / k }));
-  const total = waves.reduce((sum, wave) => sum + wave.weight, 0);
-  const across = c.createLinearGradient(0, 0, s.w, 0);
-  for (let i = 0; i <= 48; i++) {
-    const u = i / 48;
-    const v = waves.reduce((sum, wave) => sum + wave.weight * Math.sin(2 * Math.PI * wave.k * u + wave.phase), 0) / total;
-    across.addColorStop(u, `rgba(0, 0, 0, ${(0.78 + 0.22 * v).toFixed(3)})`);
-  }
-  c.globalCompositeOperation = 'destination-in';
-  c.fillStyle = across;
-  c.fillRect(0, 0, s.w, height);
-  return strip;
 }
 
 /** Ridge after ridge, each nearer one deeper in colour, with mist pooling and drifting in the valleys. */
@@ -1012,6 +801,24 @@ function garden(s: Stage, seed: string): Scene {
   return { frame, interval: 100 };
 }
 
+/** How each scene is drawn. One that can't be drawn in this browser returns nothing, and the mountains are drawn instead. */
+const PAINTERS: Record<SceneName, (s: Stage, seed: string) => Scene | undefined> = {
+  mountains,
+  pond,
+  dunes,
+  snowfall,
+  garden,
+  aurora,
+  clouds,
+  bamboo,
+  fireflies,
+  blossom,
+  maple,
+  terraces,
+  coast,
+  lanterns,
+};
+
 /**
  * Draws a scene into the canvas, sized to the window, and keeps it breathing, with birds crossing
  * its sky on their own canvas. Returns a function that stops the motion. With reduced motion
@@ -1021,11 +828,12 @@ export function paint(
   canvas: HTMLCanvasElement,
   birdCanvas: HTMLCanvasElement,
   name: SceneName,
-  p: Palette,
+  at: Period,
   seed: string,
   still: boolean,
   breath: BreathAt,
 ): () => void {
+  const p = PALETTES[at];
   const ctx = canvas.getContext('2d')!;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   // Size from the element itself, so the drawing is never stretched to fit.
@@ -1044,10 +852,8 @@ export function paint(
     return state / 4294967296;
   };
 
-  const stage: Stage = { ctx, w, h, dpr, p, rand, breath, still };
-  // Where the dunes can't be drawn, the mountains are.
-  const scene =
-    name === 'pond' ? pond(stage) : name === 'garden' ? garden(stage, seed) : ((name === 'dunes' && dunes(stage)) || mountains(stage));
+  const stage: Stage = { ctx, w, h, dpr, p, period: at, rand, breath, still };
+  const scene = PAINTERS[name](stage, seed) ?? mountains(stage);
   const birds = scene.sky && flyBirds(birdCanvas, dpr, { width: w, ...scene.sky, colour: birdColour(p), still });
   birdCanvas.hidden = !birds;
   if (still) {
